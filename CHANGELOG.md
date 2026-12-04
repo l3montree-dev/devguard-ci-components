@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.20.1] — 2026-12-04
+
+### Changed
+
+- **Every `crane` call now uses the crane shipped with the DevGuard scanner, so GitHub and GitLab builds produce bitwise identical images.**
+- **GitLab `build-oci-image` uses the container.gov.de Kaniko image** (`registry.opencode.de/oci-community/images/l3montree/kaniko:v1.29.0-debug`)
+
+### Fixed
+
+- GitHub `build-image` and `push-oci-image`: the `ghcr.io` login now gets `GITHUB_TOKEN` explicitly and quotes the credentials
+
+### Removed
+
+- **The `build-oci-image-w-docker` (GitLab) and `build-image-w-docker` (GitHub) templates.** Use `build-oci-image` / `build-image` instead
+- The unused `Containerfile.docker-krane`, `Containerfile.kaniko-crane` and `Containerfile.alpine-jq` images
+
 ## [v1.20.0] — 2026-11-25
 
 Version bump to stay in sync with the DevGuard [Versioning Policy](https://github.com/l3montree-dev/devguard/blob/main/VERSIONING.md)
