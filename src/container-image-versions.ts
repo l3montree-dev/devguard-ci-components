@@ -3,7 +3,7 @@ export enum ContainerImages {
   // every crane call runs the crane of this image (or CRANE_FLAKE): crane compresses the layers on push and when
   // computing a tarball digest, and a different crane or Go version compresses differently, which breaks the bitwise
   // identical GitHub and GitLab builds
-  DEVGUARD_SCANNER = "ghcr.io/l3montree-dev/devguard/scanner:v1.20.2",
+  DEVGUARD_SCANNER = "ghcr.io/l3montree-dev/devguard/scanner:main",
   GITLAB_RELEASE_CLI = "registry.gitlab.com/gitlab-org/release-cli:latest",
   DOCKER = "api.devguard.org/docker.io/library/docker:28.5.2@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac",
 }

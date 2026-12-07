@@ -69,7 +69,7 @@ jobs:
           docker run --rm \
             --user 53111:53111 \
             -v "${HOME}/.docker:/tmp/.docker" \
-            ghcr.io/l3montree-dev/devguard/scanner:v1.20.2 \
+            ghcr.io/l3montree-dev/devguard/scanner:main \
             crane auth login ghcr.io -u "$GITHUB_ACTOR" -p "$GITHUB_TOKEN"
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -80,7 +80,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \
             -v "${HOME}/.docker:/tmp/.docker:ro" \
-            ghcr.io/l3montree-dev/devguard/scanner:v1.20.2 \
+            ghcr.io/l3montree-dev/devguard/scanner:main \
             crane push image.tar "$(cat image-tag.txt)"
         if: format('{0}', inputs.image-already-in-registry) == 'false'
     name: devguard:deploy
