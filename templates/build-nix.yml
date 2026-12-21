@@ -74,6 +74,21 @@ spec:
     nix_impure:
       default: "false"
       description: Whether to allow impure builds (e.g., reading environment variables during build).
+    registry:
+      description: Container registry URL
+      default: $CI_REGISTRY
+    registry_user:
+      description: Container registry username
+      default: $CI_REGISTRY_USER
+    registry_password:
+      description: Container registry password
+      default: $CI_REGISTRY_PASSWORD
+    image_tag:
+      default: $IMAGE_TAG
+      description: The tag to use for the built image
+    push_image:
+      default: "false"
+      description: If your GitLab instance has small artifact size limits, set this to true to push the image to the registry instead of uploading artifacts.
 ---
 
 include: []
@@ -137,8 +152,31 @@ devguard:build_oci_image$[[ inputs.job_suffix ]]:
         nix copy $(nix-store -qR $(readlink result)) --to 's3://$[[ inputs.nix_cache_s3_bucket ]]?endpoint=$[[ inputs.nix_cache_s3_endpoint ]]&region=$[[ inputs.nix_cache_region ]]&scheme=https&profile=nix-cache&secret-key=/tmp/nix-cache-priv-key.pem' || true
       fi
     - nix run github:l3montree-dev/devguard#crane -- digest --tarball="$[[ inputs.image ]]" > image-digest.txt
+    - |-
+      CONFIG=$(tar -xOf "$[[ inputs.image ]]" manifest.json | grep -o '"Config": *"[^"]*"' | head -n1 | cut -d'"' -f4)
+      if [[ -z "$CONFIG" ]]; then echo "no config found in the manifest of $[[ inputs.image ]]" >&2; exit 1; fi
+      CONFIG_SHA=$(tar -xOf "$[[ inputs.image ]]" "$CONFIG" | sha256sum | cut -d' ' -f1)
+      echo "sha256:$CONFIG_SHA" > "$[[ inputs.image ]].config-digest"
+    - |-
+      if [[ "$[[ inputs.push_image ]]" == "true" ]]; then
+        nix run github:l3montree-dev/devguard#crane -- auth login -u "$[[ inputs.registry_user ]]" -p "$[[ inputs.registry_password ]]" "$[[ inputs.registry ]]"
+        IMAGE_REF=$(echo "$[[ inputs.image_tag ]]" | tr '[:upper:]' '[:lower:]')
+        IMAGE_REF="${IMAGE_REF%@*}"
+        PUSHED_REF=$(nix run github:l3montree-dev/devguard#crane -- push "$[[ inputs.image ]]" "$IMAGE_REF")
+        PUSHED_DIGEST="${PUSHED_REF##*@}"
+        if [[ "$PUSHED_DIGEST" != sha256:* ]]; then echo "crane push returned no digest: $PUSHED_REF" >&2; exit 1; fi
+        echo "$PUSHED_DIGEST" > image-digest.txt
+        echo "IMAGE_TAG=$IMAGE_REF@$PUSHED_DIGEST" > variables.env
+        rm -f "$[[ inputs.image ]]"
+      else
+        : > variables.env
+      fi
   artifacts:
     paths:
       - $[[ inputs.image ]]
+      - $[[ inputs.image ]].config-digest
       - image-digest.txt
+      - variables.env
+    reports:
+      dotenv: variables.env
     when: on_success

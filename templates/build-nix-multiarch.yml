@@ -44,6 +44,15 @@ spec:
     nix_impure:
       default: "false"
       description: Whether to allow impure builds (e.g., reading environment variables during build).
+    registry:
+      description: Container registry URL
+      default: $CI_REGISTRY
+    registry_user:
+      description: Container registry username
+      default: $CI_REGISTRY_USER
+    registry_password:
+      description: Container registry password
+      default: $CI_REGISTRY_PASSWORD
     devguard_api_url:
       description: The url of the API to send the scan request to (default 'https://api.devguard.org')
       default: https://api.devguard.org
@@ -68,15 +77,6 @@ spec:
     is_tag:
       description: Is the current commit a tag
       default: $(if [ "$CI_COMMIT_TAG" != "" ]; then echo "true"; else echo "false"; fi)
-    registry:
-      description: Container registry URL
-      default: $CI_REGISTRY
-    registry_user:
-      description: Container registry username
-      default: $CI_REGISTRY_USER
-    registry_password:
-      description: Container registry password
-      default: $CI_REGISTRY_PASSWORD
     image_tag:
       description: OCI image tag (e.g. registry.example.com/org/image:tag)
       default: ""
@@ -118,6 +118,9 @@ spec:
     arm64_runner_tag:
       description: Runner tag for arm64 builds
       default: ""
+    small_artifact_registry:
+      default: "false"
+      description: If the artifact size is too big for your GitLab instance, set this to true. This will push the image directly to the registry during the build step instead of uploading it as an artifact, and skip the separate push step.
 ---
 
 include: []
@@ -185,10 +188,33 @@ devguard:build_oci_image$[[ inputs.job_suffix ]]-amd64:
         nix copy $(nix-store -qR $(readlink result)) --to 's3://$[[ inputs.nix_cache_s3_bucket ]]?endpoint=$[[ inputs.nix_cache_s3_endpoint ]]&region=$[[ inputs.nix_cache_region ]]&scheme=https&profile=nix-cache&secret-key=/tmp/nix-cache-priv-key.pem' || true
       fi
     - nix run github:l3montree-dev/devguard#crane -- digest --tarball="image-amd64.tar" > image-digest.txt
+    - |-
+      CONFIG=$(tar -xOf "image-amd64.tar" manifest.json | grep -o '"Config": *"[^"]*"' | head -n1 | cut -d'"' -f4)
+      if [[ -z "$CONFIG" ]]; then echo "no config found in the manifest of image-amd64.tar" >&2; exit 1; fi
+      CONFIG_SHA=$(tar -xOf "image-amd64.tar" "$CONFIG" | sha256sum | cut -d' ' -f1)
+      echo "sha256:$CONFIG_SHA" > "image-amd64.tar.config-digest"
+    - |-
+      if [[ "$[[ inputs.small_artifact_registry ]]" == "true" ]]; then
+        nix run github:l3montree-dev/devguard#crane -- auth login -u "$[[ inputs.registry_user ]]" -p "$[[ inputs.registry_password ]]" "$[[ inputs.registry ]]"
+        IMAGE_REF=$(echo "$IMAGE_TAG" | tr '[:upper:]' '[:lower:]')
+        IMAGE_REF="${IMAGE_REF%@*}"
+        PUSHED_REF=$(nix run github:l3montree-dev/devguard#crane -- push "image-amd64.tar" "$IMAGE_REF")
+        PUSHED_DIGEST="${PUSHED_REF##*@}"
+        if [[ "$PUSHED_DIGEST" != sha256:* ]]; then echo "crane push returned no digest: $PUSHED_REF" >&2; exit 1; fi
+        echo "$PUSHED_DIGEST" > image-digest.txt
+        echo "IMAGE_TAG=$IMAGE_REF@$PUSHED_DIGEST" > variables.env
+        rm -f "image-amd64.tar"
+      else
+        : > variables.env
+      fi
   artifacts:
     paths:
       - image-amd64.tar
+      - image-amd64.tar.config-digest
       - image-digest.txt
+      - variables.env
+    reports:
+      dotenv: variables.env
     when: on_success
 devguard:container_scanning$[[ inputs.job_suffix ]]-amd64:
   tags:
@@ -210,7 +236,7 @@ devguard:container_scanning$[[ inputs.job_suffix ]]-amd64:
     - echo "Running DevGuard Container Scanning..."
     - 'echo "Image Tag: $[[ inputs.image_tag ]]"'
     - 'echo "Image Tar Path: image-amd64.tar"'
-    - 'echo "Fetch Image From Registry: false"'
+    - 'echo "Fetch Image From Registry: $[[ inputs.small_artifact_registry ]]"'
     - 'echo "Origin: $[[ inputs.devguard_origin ]]"'
     - 'echo "Asset Name: $[[ inputs.devguard_asset_name ]]"'
     - 'echo "API URL: $[[ inputs.devguard_api_url ]]"'
@@ -224,7 +250,7 @@ devguard:container_scanning$[[ inputs.job_suffix ]]-amd64:
     - 'echo "Fail on CVSS: $[[ inputs.fail_on_cvss ]]"'
     - |-
       echo "---"
-      if [ "false" = "true" ]; then
+      if [ "$[[ inputs.small_artifact_registry ]]" = "true" ]; then
           echo "Scanning remote image from registry: $IMAGE_TAG"
           devguard-scanner login -u $[[ inputs.registry_user ]] -p $[[ inputs.registry_password ]] $[[ inputs.registry ]]
           devguard-scanner container-scanning \
@@ -302,7 +328,7 @@ devguard:push_oci_image$[[ inputs.job_suffix ]]-amd64:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
-    - if: false == "true"
+    - if: $[[ inputs.small_artifact_registry ]] == "true"
       when: never
     - when: on_success
   script: |
@@ -326,10 +352,13 @@ devguard:sign_oci_image$[[ inputs.job_suffix ]]-amd64:
   allow_failure: $[[ inputs.allow_failure ]]
   needs:
     - devguard:generate_tag$[[ inputs.job_suffix ]]-amd64
+    - devguard:build_oci_image$[[ inputs.job_suffix ]]-amd64
+    - devguard:container_scanning$[[ inputs.job_suffix ]]-amd64
     - job: devguard:push_oci_image$[[ inputs.job_suffix ]]-amd64
       optional: true
   dependencies:
     - devguard:generate_tag$[[ inputs.job_suffix ]]-amd64
+    - devguard:build_oci_image$[[ inputs.job_suffix ]]-amd64
     - devguard:push_oci_image$[[ inputs.job_suffix ]]-amd64
   variables:
     GIT_STRATEGY: none
@@ -386,12 +415,19 @@ devguard:provenance$[[ inputs.job_suffix ]]-amd64:
       # resolved once - everything below refers to the digest, so the tag moving in between does not matter
       DIGEST=$(crane digest "$IMAGE_REF")
 
+      BUILT_CONFIG=""
       if [ -f "$IMAGE_TAR" ]; then
         # the pushed image is matched by its config digest. The tarball holds uncompressed layers which get compressed on
         # push, and different crane versions compress differently - so the manifest digest of the tarball is not necessarily
         # the pushed one. The config lists the uncompressed layer digests, which identifies the image independent of that.
         CONFIG=$(tar -xOf "$IMAGE_TAR" manifest.json | jq -r '.[0].Config')
         BUILT_CONFIG="sha256:$(tar -xOf "$IMAGE_TAR" "$CONFIG" | sha256sum | cut -d' ' -f1)"
+      elif [ -f "$IMAGE_TAR.config-digest" ]; then
+        # builds which push directly to the registry upload no tarball, only the config digest computed from it
+        BUILT_CONFIG=$(cat "$IMAGE_TAR.config-digest")
+      fi
+
+      if [ -n "$BUILT_CONFIG" ]; then
         PUSHED_CONFIG=$(crane manifest "$IMAGE_NAME@$DIGEST" | jq -r '.config.digest')
         if [ "$PUSHED_CONFIG" != "$BUILT_CONFIG" ]; then
           echo "$IMAGE_REF has the config $PUSHED_CONFIG but the build produced $BUILT_CONFIG" >&2
@@ -603,10 +639,33 @@ devguard:build_oci_image$[[ inputs.job_suffix ]]-arm64:
         nix copy $(nix-store -qR $(readlink result)) --to 's3://$[[ inputs.nix_cache_s3_bucket ]]?endpoint=$[[ inputs.nix_cache_s3_endpoint ]]&region=$[[ inputs.nix_cache_region ]]&scheme=https&profile=nix-cache&secret-key=/tmp/nix-cache-priv-key.pem' || true
       fi
     - nix run github:l3montree-dev/devguard#crane -- digest --tarball="image-arm64.tar" > image-digest.txt
+    - |-
+      CONFIG=$(tar -xOf "image-arm64.tar" manifest.json | grep -o '"Config": *"[^"]*"' | head -n1 | cut -d'"' -f4)
+      if [[ -z "$CONFIG" ]]; then echo "no config found in the manifest of image-arm64.tar" >&2; exit 1; fi
+      CONFIG_SHA=$(tar -xOf "image-arm64.tar" "$CONFIG" | sha256sum | cut -d' ' -f1)
+      echo "sha256:$CONFIG_SHA" > "image-arm64.tar.config-digest"
+    - |-
+      if [[ "$[[ inputs.small_artifact_registry ]]" == "true" ]]; then
+        nix run github:l3montree-dev/devguard#crane -- auth login -u "$[[ inputs.registry_user ]]" -p "$[[ inputs.registry_password ]]" "$[[ inputs.registry ]]"
+        IMAGE_REF=$(echo "$IMAGE_TAG" | tr '[:upper:]' '[:lower:]')
+        IMAGE_REF="${IMAGE_REF%@*}"
+        PUSHED_REF=$(nix run github:l3montree-dev/devguard#crane -- push "image-arm64.tar" "$IMAGE_REF")
+        PUSHED_DIGEST="${PUSHED_REF##*@}"
+        if [[ "$PUSHED_DIGEST" != sha256:* ]]; then echo "crane push returned no digest: $PUSHED_REF" >&2; exit 1; fi
+        echo "$PUSHED_DIGEST" > image-digest.txt
+        echo "IMAGE_TAG=$IMAGE_REF@$PUSHED_DIGEST" > variables.env
+        rm -f "image-arm64.tar"
+      else
+        : > variables.env
+      fi
   artifacts:
     paths:
       - image-arm64.tar
+      - image-arm64.tar.config-digest
       - image-digest.txt
+      - variables.env
+    reports:
+      dotenv: variables.env
     when: on_success
 devguard:container_scanning$[[ inputs.job_suffix ]]-arm64:
   tags:
@@ -628,7 +687,7 @@ devguard:container_scanning$[[ inputs.job_suffix ]]-arm64:
     - echo "Running DevGuard Container Scanning..."
     - 'echo "Image Tag: $[[ inputs.image_tag ]]"'
     - 'echo "Image Tar Path: image-arm64.tar"'
-    - 'echo "Fetch Image From Registry: false"'
+    - 'echo "Fetch Image From Registry: $[[ inputs.small_artifact_registry ]]"'
     - 'echo "Origin: $[[ inputs.devguard_origin ]]"'
     - 'echo "Asset Name: $[[ inputs.devguard_asset_name ]]"'
     - 'echo "API URL: $[[ inputs.devguard_api_url ]]"'
@@ -642,7 +701,7 @@ devguard:container_scanning$[[ inputs.job_suffix ]]-arm64:
     - 'echo "Fail on CVSS: $[[ inputs.fail_on_cvss ]]"'
     - |-
       echo "---"
-      if [ "false" = "true" ]; then
+      if [ "$[[ inputs.small_artifact_registry ]]" = "true" ]; then
           echo "Scanning remote image from registry: $IMAGE_TAG"
           devguard-scanner login -u $[[ inputs.registry_user ]] -p $[[ inputs.registry_password ]] $[[ inputs.registry ]]
           devguard-scanner container-scanning \
@@ -720,7 +779,7 @@ devguard:push_oci_image$[[ inputs.job_suffix ]]-arm64:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
-    - if: false == "true"
+    - if: $[[ inputs.small_artifact_registry ]] == "true"
       when: never
     - when: on_success
   script: |
@@ -744,10 +803,13 @@ devguard:sign_oci_image$[[ inputs.job_suffix ]]-arm64:
   allow_failure: $[[ inputs.allow_failure ]]
   needs:
     - devguard:generate_tag$[[ inputs.job_suffix ]]-arm64
+    - devguard:build_oci_image$[[ inputs.job_suffix ]]-arm64
+    - devguard:container_scanning$[[ inputs.job_suffix ]]-arm64
     - job: devguard:push_oci_image$[[ inputs.job_suffix ]]-arm64
       optional: true
   dependencies:
     - devguard:generate_tag$[[ inputs.job_suffix ]]-arm64
+    - devguard:build_oci_image$[[ inputs.job_suffix ]]-arm64
     - devguard:push_oci_image$[[ inputs.job_suffix ]]-arm64
   variables:
     GIT_STRATEGY: none
@@ -804,12 +866,19 @@ devguard:provenance$[[ inputs.job_suffix ]]-arm64:
       # resolved once - everything below refers to the digest, so the tag moving in between does not matter
       DIGEST=$(crane digest "$IMAGE_REF")
 
+      BUILT_CONFIG=""
       if [ -f "$IMAGE_TAR" ]; then
         # the pushed image is matched by its config digest. The tarball holds uncompressed layers which get compressed on
         # push, and different crane versions compress differently - so the manifest digest of the tarball is not necessarily
         # the pushed one. The config lists the uncompressed layer digests, which identifies the image independent of that.
         CONFIG=$(tar -xOf "$IMAGE_TAR" manifest.json | jq -r '.[0].Config')
         BUILT_CONFIG="sha256:$(tar -xOf "$IMAGE_TAR" "$CONFIG" | sha256sum | cut -d' ' -f1)"
+      elif [ -f "$IMAGE_TAR.config-digest" ]; then
+        # builds which push directly to the registry upload no tarball, only the config digest computed from it
+        BUILT_CONFIG=$(cat "$IMAGE_TAR.config-digest")
+      fi
+
+      if [ -n "$BUILT_CONFIG" ]; then
         PUSHED_CONFIG=$(crane manifest "$IMAGE_NAME@$DIGEST" | jq -r '.config.digest')
         if [ "$PUSHED_CONFIG" != "$BUILT_CONFIG" ]; then
           echo "$IMAGE_REF has the config $PUSHED_CONFIG but the build produced $BUILT_CONFIG" >&2
@@ -963,6 +1032,14 @@ devguard:create_manifest_multi_arch$[[ inputs.job_suffix ]]:
   needs:
     - devguard:generate_tag$[[ inputs.job_suffix ]]-amd64
     - devguard:generate_tag$[[ inputs.job_suffix ]]-arm64
+    - job: devguard:build_oci_image$[[ inputs.job_suffix ]]-amd64
+      artifacts: false
+    - job: devguard:build_oci_image$[[ inputs.job_suffix ]]-arm64
+      artifacts: false
+    - job: devguard:container_scanning$[[ inputs.job_suffix ]]-amd64
+      artifacts: false
+    - job: devguard:container_scanning$[[ inputs.job_suffix ]]-arm64
+      artifacts: false
     - job: devguard:push_oci_image$[[ inputs.job_suffix ]]-amd64
       optional: true
     - job: devguard:push_oci_image$[[ inputs.job_suffix ]]-arm64
@@ -1094,7 +1171,12 @@ devguard:sign_manifest_multi_arch$[[ inputs.job_suffix ]]-manifest:
 
       BUILT_CONFIGS=""
       for TAR in $IMAGE_TARS; do
-        BUILT_CONFIGS="$BUILT_CONFIGS $(tarball_config_digest "$TAR")"
+        if [ -f "$TAR" ]; then
+          BUILT_CONFIGS="$BUILT_CONFIGS $(tarball_config_digest "$TAR")"
+        else
+          # builds which push directly to the registry upload no tarball, only the config digest computed from it
+          BUILT_CONFIGS="$BUILT_CONFIGS $(cat "$TAR.config-digest")"
+        fi
       done
       EXPECTED_CONFIGS=$(sorted $BUILT_CONFIGS)
 

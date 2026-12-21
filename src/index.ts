@@ -272,6 +272,9 @@ const clnGenerateTag = BuildNixGenerateTagTemplate({
 const clnBuildOciImage = BuildNixTemplate({
   stage: "oci-image",
   image: "image.tar",
+  image_tag: "$IMAGE_TAG",
+  // the nix build never pushes - the image only reaches the registry via the push job
+  push_image: "false",
   needs: [clnGenerateTag.name],
   dependencies: [clnGenerateTag.name],
 });
@@ -433,6 +436,8 @@ const bnmaGenerateTagAmd64 = BuildNixGenerateTagTemplate({
 const bnmaBuildAmd64 = BuildNixTemplate({
   stage: "build",
   image: "image-amd64.tar",
+  image_tag: "$IMAGE_TAG",
+  push_image: "$[[ inputs.small_artifact_registry ]]",
   job_suffix: "$[[ inputs.job_suffix ]]-amd64",
   nix_target: "$[[ inputs.nix_target_amd64 ]]",
   runner_tags: ["$[[ inputs.amd64_runner_tag ]]"],
@@ -440,8 +445,8 @@ const bnmaBuildAmd64 = BuildNixTemplate({
   dependencies: [bnmaGenerateTagAmd64.name],
 });
 const bnmaContainerScanningAmd64 = ContainerScanningTemplate({
-  // the nix build never pushes - the image only reaches the registry via the push job
-  fetch_image_from_registry: "false",
+  // with small_artifact_registry=true the build pushes the image and writes no tar - scan it from the registry
+  fetch_image_from_registry: "$[[ inputs.small_artifact_registry ]]",
   stage: "build",
   git_strategy: "fetch",
   job_suffix: "$[[ inputs.job_suffix ]]-amd64",
@@ -452,8 +457,7 @@ const bnmaContainerScanningAmd64 = ContainerScanningTemplate({
   dependencies: [bnmaGenerateTagAmd64.name, bnmaBuildAmd64.name],
 });
 const bnmaPushAmd64 = PushOciImageTemplate({
-  // the nix build never pushes - the image only reaches the registry via the push job
-  disable_job: "false",
+  disable_job: "$[[ inputs.small_artifact_registry ]]",
   stage: "oci-image",
   git_strategy: "none",
   image: "image-amd64.tar",
@@ -469,8 +473,14 @@ const bnmaSignAmd64 = SignOciImageTemplate({
   image: "$IMAGE_TAG",
   job_suffix: "$[[ inputs.job_suffix ]]-amd64",
   runner_tags: ["$[[ inputs.amd64_runner_tag ]]"],
-  needs: [bnmaGenerateTagAmd64.name, { job: bnmaPushAmd64.name, optional: true }],
-  dependencies: [bnmaGenerateTagAmd64.name, bnmaPushAmd64.name],
+  // build is needed when small_artifact_registry=true (push job disabled) - the image is pushed during build
+  needs: [
+    bnmaGenerateTagAmd64.name,
+    bnmaBuildAmd64.name,
+    bnmaContainerScanningAmd64.name,
+    { job: bnmaPushAmd64.name, optional: true },
+  ],
+  dependencies: [bnmaGenerateTagAmd64.name, bnmaBuildAmd64.name, bnmaPushAmd64.name],
 });
 const bnmaProvenanceAmd64 = ProvenanceTemplateGitLab({
   stage: "attestation",
@@ -526,6 +536,8 @@ const bnmaGenerateTagArm64 = BuildNixGenerateTagTemplate({
 const bnmaBuildArm64 = BuildNixTemplate({
   stage: "build",
   image: "image-arm64.tar",
+  image_tag: "$IMAGE_TAG",
+  push_image: "$[[ inputs.small_artifact_registry ]]",
   job_suffix: "$[[ inputs.job_suffix ]]-arm64",
   nix_target: "$[[ inputs.nix_target_arm64 ]]",
   runner_tags: ["$[[ inputs.arm64_runner_tag ]]"],
@@ -533,8 +545,8 @@ const bnmaBuildArm64 = BuildNixTemplate({
   dependencies: [bnmaGenerateTagArm64.name],
 });
 const bnmaContainerScanningArm64 = ContainerScanningTemplate({
-  // the nix build never pushes - the image only reaches the registry via the push job
-  fetch_image_from_registry: "false",
+  // with small_artifact_registry=true the build pushes the image and writes no tar - scan it from the registry
+  fetch_image_from_registry: "$[[ inputs.small_artifact_registry ]]",
   stage: "build",
   git_strategy: "fetch",
   job_suffix: "$[[ inputs.job_suffix ]]-arm64",
@@ -545,8 +557,7 @@ const bnmaContainerScanningArm64 = ContainerScanningTemplate({
   dependencies: [bnmaGenerateTagArm64.name, bnmaBuildArm64.name],
 });
 const bnmaPushArm64 = PushOciImageTemplate({
-  // the nix build never pushes - the image only reaches the registry via the push job
-  disable_job: "false",
+  disable_job: "$[[ inputs.small_artifact_registry ]]",
   stage: "oci-image",
   git_strategy: "none",
   image: "image-arm64.tar",
@@ -562,8 +573,14 @@ const bnmaSignArm64 = SignOciImageTemplate({
   image: "$IMAGE_TAG",
   job_suffix: "$[[ inputs.job_suffix ]]-arm64",
   runner_tags: ["$[[ inputs.arm64_runner_tag ]]"],
-  needs: [bnmaGenerateTagArm64.name, { job: bnmaPushArm64.name, optional: true }],
-  dependencies: [bnmaGenerateTagArm64.name, bnmaPushArm64.name],
+  // build is needed when small_artifact_registry=true (push job disabled) - the image is pushed during build
+  needs: [
+    bnmaGenerateTagArm64.name,
+    bnmaBuildArm64.name,
+    bnmaContainerScanningArm64.name,
+    { job: bnmaPushArm64.name, optional: true },
+  ],
+  dependencies: [bnmaGenerateTagArm64.name, bnmaBuildArm64.name, bnmaPushArm64.name],
 });
 const bnmaProvenanceArm64 = ProvenanceTemplateGitLab({
   stage: "attestation",
@@ -610,9 +627,15 @@ const bnmaAttestArm64 = AttestTemplate({
 const bnmaCreateManifest = CreateManifestMultiArchTemplate({
   stage: "attestation",
   artifacts_subdirectory: ".",
+  // with small_artifact_registry=true the push jobs are disabled - wait for the builds (which push) and the scans
+  // instead, without downloading the tarballs
   needs: [
     bnmaGenerateTagAmd64.name,
     bnmaGenerateTagArm64.name,
+    { job: bnmaBuildAmd64.name, artifacts: false },
+    { job: bnmaBuildArm64.name, artifacts: false },
+    { job: bnmaContainerScanningAmd64.name, artifacts: false },
+    { job: bnmaContainerScanningArm64.name, artifacts: false },
     { job: bnmaPushAmd64.name, optional: true },
     { job: bnmaPushArm64.name, optional: true },
   ],
@@ -893,6 +916,7 @@ export const inputOverridesGitLab: { [key: string]: ConfigInputs } = {
       description: "OCI image tag (e.g. registry.example.com/org/image:tag)" as const,
       default: "" as const,
     },
+    small_artifact_registry: Inputs.small_artifact_registry,
   },
 };
 

@@ -65,6 +65,15 @@ spec:
     nix_impure:
       default: "false"
       description: Whether to allow impure builds (e.g., reading environment variables during build).
+    registry:
+      description: Container registry URL
+      default: $CI_REGISTRY
+    registry_user:
+      description: Container registry username
+      default: $CI_REGISTRY_USER
+    registry_password:
+      description: Container registry password
+      default: $CI_REGISTRY_PASSWORD
     devguard_api_url:
       description: The url of the API to send the scan request to (default 'https://api.devguard.org')
       default: https://api.devguard.org
@@ -89,15 +98,6 @@ spec:
     is_tag:
       description: Is the current commit a tag
       default: $(if [ "$CI_COMMIT_TAG" != "" ]; then echo "true"; else echo "false"; fi)
-    registry:
-      description: Container registry URL
-      default: $CI_REGISTRY
-    registry_user:
-      description: Container registry username
-      default: $CI_REGISTRY_USER
-    registry_password:
-      description: Container registry password
-      default: $CI_REGISTRY_PASSWORD
     image_tag:
       default: ""
       description: The (remote) OCI image reference to scan (e.g. ghcr.io/org/image:tag). If provided, this takes precedence over image_tar_path.
@@ -181,10 +181,33 @@ devguard:build_oci_image$[[ inputs.job_suffix ]]:
         nix copy $(nix-store -qR $(readlink result)) --to 's3://$[[ inputs.nix_cache_s3_bucket ]]?endpoint=$[[ inputs.nix_cache_s3_endpoint ]]&region=$[[ inputs.nix_cache_region ]]&scheme=https&profile=nix-cache&secret-key=/tmp/nix-cache-priv-key.pem' || true
       fi
     - nix run github:l3montree-dev/devguard#crane -- digest --tarball="image.tar" > image-digest.txt
+    - |-
+      CONFIG=$(tar -xOf "image.tar" manifest.json | grep -o '"Config": *"[^"]*"' | head -n1 | cut -d'"' -f4)
+      if [[ -z "$CONFIG" ]]; then echo "no config found in the manifest of image.tar" >&2; exit 1; fi
+      CONFIG_SHA=$(tar -xOf "image.tar" "$CONFIG" | sha256sum | cut -d' ' -f1)
+      echo "sha256:$CONFIG_SHA" > "image.tar.config-digest"
+    - |-
+      if [[ "false" == "true" ]]; then
+        nix run github:l3montree-dev/devguard#crane -- auth login -u "$[[ inputs.registry_user ]]" -p "$[[ inputs.registry_password ]]" "$[[ inputs.registry ]]"
+        IMAGE_REF=$(echo "$IMAGE_TAG" | tr '[:upper:]' '[:lower:]')
+        IMAGE_REF="${IMAGE_REF%@*}"
+        PUSHED_REF=$(nix run github:l3montree-dev/devguard#crane -- push "image.tar" "$IMAGE_REF")
+        PUSHED_DIGEST="${PUSHED_REF##*@}"
+        if [[ "$PUSHED_DIGEST" != sha256:* ]]; then echo "crane push returned no digest: $PUSHED_REF" >&2; exit 1; fi
+        echo "$PUSHED_DIGEST" > image-digest.txt
+        echo "IMAGE_TAG=$IMAGE_REF@$PUSHED_DIGEST" > variables.env
+        rm -f "image.tar"
+      else
+        : > variables.env
+      fi
   artifacts:
     paths:
       - image.tar
+      - image.tar.config-digest
       - image-digest.txt
+      - variables.env
+    reports:
+      dotenv: variables.env
     when: on_success
 devguard:container_scanning$[[ inputs.job_suffix ]]:
   tags: $[[ inputs.runner_tags ]]
@@ -501,12 +524,19 @@ devguard:provenance$[[ inputs.job_suffix ]]:
       # resolved once - everything below refers to the digest, so the tag moving in between does not matter
       DIGEST=$(crane digest "$IMAGE_REF")
 
+      BUILT_CONFIG=""
       if [ -f "$IMAGE_TAR" ]; then
         # the pushed image is matched by its config digest. The tarball holds uncompressed layers which get compressed on
         # push, and different crane versions compress differently - so the manifest digest of the tarball is not necessarily
         # the pushed one. The config lists the uncompressed layer digests, which identifies the image independent of that.
         CONFIG=$(tar -xOf "$IMAGE_TAR" manifest.json | jq -r '.[0].Config')
         BUILT_CONFIG="sha256:$(tar -xOf "$IMAGE_TAR" "$CONFIG" | sha256sum | cut -d' ' -f1)"
+      elif [ -f "$IMAGE_TAR.config-digest" ]; then
+        # builds which push directly to the registry upload no tarball, only the config digest computed from it
+        BUILT_CONFIG=$(cat "$IMAGE_TAR.config-digest")
+      fi
+
+      if [ -n "$BUILT_CONFIG" ]; then
         PUSHED_CONFIG=$(crane manifest "$IMAGE_NAME@$DIGEST" | jq -r '.config.digest')
         if [ "$PUSHED_CONFIG" != "$BUILT_CONFIG" ]; then
           echo "$IMAGE_REF has the config $PUSHED_CONFIG but the build produced $BUILT_CONFIG" >&2

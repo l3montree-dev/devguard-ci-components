@@ -76,6 +76,14 @@ export const BuildNixJobInputs = defineInputsGitLab({
   },
   nix_target: Inputs.nix_target,
   ...InputGroups.nixCache,
+
+  ...InputGroups.registry,
+  registry_password: Inputs.registry_password,
+  image_tag: {
+    ...Inputs.image_tag,
+    default: "$IMAGE_TAG" as const,
+  },
+  push_image: Inputs.push_image,
 });
 
 export const BuildNixJobInputsGitHub = defineInputsGitHub({
@@ -282,9 +290,18 @@ export const BuildNixTemplate = defineJobGitLab(BuildNixJobInputs, (inputValues)
       `gzip -cd result > "${inputValues.image}"`,
       `if [[ -n "${inputValues.nix_cache_s3_endpoint}" && -n "$NIX_CACHE_AWS_ACCESS_KEY_ID" ]]; then\n  export AWS_ACCESS_KEY_ID="$NIX_CACHE_AWS_ACCESS_KEY_ID"\n  export AWS_SECRET_ACCESS_KEY="$NIX_CACHE_AWS_SECRET_ACCESS_KEY"\n  nix copy $(nix-store -qR $(readlink result)) --to 's3://${inputValues.nix_cache_s3_bucket}?endpoint=${inputValues.nix_cache_s3_endpoint}&region=${inputValues.nix_cache_region}&scheme=https&profile=nix-cache&secret-key=/tmp/nix-cache-priv-key.pem' || true\nfi`,
       `nix run ${CRANE_FLAKE} -- digest --tarball="${inputValues.image}" > image-digest.txt`,
+      // the config digest identifies the built image even when the tarball is not uploaded (push_image) - the manifest
+      // provenance compares it against the images the index references
+      // checked explicitly: a failing command substitution inside echo does not trip set -e
+      `CONFIG=$(tar -xOf "${inputValues.image}" manifest.json | grep -o '"Config": *"[^"]*"' | head -n1 | cut -d'"' -f4)\nif [[ -z "$CONFIG" ]]; then echo "no config found in the manifest of ${inputValues.image}" >&2; exit 1; fi\nCONFIG_SHA=$(tar -xOf "${inputValues.image}" "$CONFIG" | sha256sum | cut -d' ' -f1)\necho "sha256:$CONFIG_SHA" > "${inputValues.image}.config-digest"`,
+      // the digest is taken from the push itself - resolving the tag afterwards could return a concurrently pushed image
+      `if [[ "${inputValues.push_image}" == "true" ]]; then\n  nix run ${CRANE_FLAKE} -- auth login -u "${inputValues.registry_user}" -p "${inputValues.registry_password}" "${inputValues.registry}"\n  IMAGE_REF=$(echo "${inputValues.image_tag}" | tr '[:upper:]' '[:lower:]')\n  IMAGE_REF="\${IMAGE_REF%@*}"\n  PUSHED_REF=$(nix run ${CRANE_FLAKE} -- push "${inputValues.image}" "$IMAGE_REF")\n  PUSHED_DIGEST="\${PUSHED_REF##*@}"\n  if [[ "$PUSHED_DIGEST" != sha256:* ]]; then echo "crane push returned no digest: $PUSHED_REF" >&2; exit 1; fi\n  echo "$PUSHED_DIGEST" > image-digest.txt\n  echo "IMAGE_TAG=$IMAGE_REF@$PUSHED_DIGEST" > variables.env\n  rm -f "${inputValues.image}"\nelse\n  : > variables.env\nfi`,
     ],
     artifacts: {
-      paths: [inputValues.image, `image-digest.txt`],
+      paths: [inputValues.image, `${inputValues.image}.config-digest`, `image-digest.txt`, "variables.env"],
+      reports: {
+        dotenv: "variables.env",
+      },
       when: "on_success",
     },
   },

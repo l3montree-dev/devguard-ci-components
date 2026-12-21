@@ -91,12 +91,19 @@ jobs:
           # resolved once - everything below refers to the digest, so the tag moving in between does not matter
           DIGEST=$(crane digest "$IMAGE_REF")
 
+          BUILT_CONFIG=""
           if [ -f "$IMAGE_TAR" ]; then
             # the pushed image is matched by its config digest. The tarball holds uncompressed layers which get compressed on
             # push, and different crane versions compress differently - so the manifest digest of the tarball is not necessarily
             # the pushed one. The config lists the uncompressed layer digests, which identifies the image independent of that.
             CONFIG=$(tar -xOf "$IMAGE_TAR" manifest.json | jq -r '.[0].Config')
             BUILT_CONFIG="sha256:$(tar -xOf "$IMAGE_TAR" "$CONFIG" | sha256sum | cut -d' ' -f1)"
+          elif [ -f "$IMAGE_TAR.config-digest" ]; then
+            # builds which push directly to the registry upload no tarball, only the config digest computed from it
+            BUILT_CONFIG=$(cat "$IMAGE_TAR.config-digest")
+          fi
+
+          if [ -n "$BUILT_CONFIG" ]; then
             PUSHED_CONFIG=$(crane manifest "$IMAGE_NAME@$DIGEST" | jq -r '.config.digest')
             if [ "$PUSHED_CONFIG" != "$BUILT_CONFIG" ]; then
               echo "$IMAGE_REF has the config $PUSHED_CONFIG but the build produced $BUILT_CONFIG" >&2

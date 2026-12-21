@@ -111,7 +111,12 @@ devguard:sign_manifest_multi_arch$[[ inputs.job_suffix ]]:
 
       BUILT_CONFIGS=""
       for TAR in $IMAGE_TARS; do
-        BUILT_CONFIGS="$BUILT_CONFIGS $(tarball_config_digest "$TAR")"
+        if [ -f "$TAR" ]; then
+          BUILT_CONFIGS="$BUILT_CONFIGS $(tarball_config_digest "$TAR")"
+        else
+          # builds which push directly to the registry upload no tarball, only the config digest computed from it
+          BUILT_CONFIGS="$BUILT_CONFIGS $(cat "$TAR.config-digest")"
+        fi
       done
       EXPECTED_CONFIGS=$(sorted $BUILT_CONFIGS)
 
