@@ -184,7 +184,7 @@ devguard:build_oci_image$[[ inputs.job_suffix ]]-amd64:
         export AWS_SECRET_ACCESS_KEY="$NIX_CACHE_AWS_SECRET_ACCESS_KEY"
         nix copy $(nix-store -qR $(readlink result)) --to 's3://$[[ inputs.nix_cache_s3_bucket ]]?endpoint=$[[ inputs.nix_cache_s3_endpoint ]]&region=$[[ inputs.nix_cache_region ]]&scheme=https&profile=nix-cache&secret-key=/tmp/nix-cache-priv-key.pem' || true
       fi
-    - nix run nixpkgs#crane -- digest --tarball="image-amd64.tar" > image-digest.txt
+    - nix run github:l3montree-dev/devguard#crane -- digest --tarball="image-amd64.tar" > image-digest.txt
   artifacts:
     paths:
       - image-amd64.tar
@@ -602,7 +602,7 @@ devguard:build_oci_image$[[ inputs.job_suffix ]]-arm64:
         export AWS_SECRET_ACCESS_KEY="$NIX_CACHE_AWS_SECRET_ACCESS_KEY"
         nix copy $(nix-store -qR $(readlink result)) --to 's3://$[[ inputs.nix_cache_s3_bucket ]]?endpoint=$[[ inputs.nix_cache_s3_endpoint ]]&region=$[[ inputs.nix_cache_region ]]&scheme=https&profile=nix-cache&secret-key=/tmp/nix-cache-priv-key.pem' || true
       fi
-    - nix run nixpkgs#crane -- digest --tarball="image-arm64.tar" > image-digest.txt
+    - nix run github:l3montree-dev/devguard#crane -- digest --tarball="image-arm64.tar" > image-digest.txt
   artifacts:
     paths:
       - image-arm64.tar
@@ -959,7 +959,7 @@ devguard:attest$[[ inputs.job_suffix ]]-arm64:
     echo "All attestations completed"
 devguard:create_manifest_multi_arch$[[ inputs.job_suffix ]]:
   stage: attestation
-  image: docker.io/library/docker:28.5.2@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
+  image: docker.io/library/docker:29.10.2@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   needs:
     - devguard:generate_tag$[[ inputs.job_suffix ]]-amd64
     - devguard:generate_tag$[[ inputs.job_suffix ]]-arm64
