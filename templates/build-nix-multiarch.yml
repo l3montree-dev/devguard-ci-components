@@ -959,7 +959,7 @@ devguard:attest$[[ inputs.job_suffix ]]-arm64:
     echo "All attestations completed"
 devguard:create_manifest_multi_arch$[[ inputs.job_suffix ]]:
   stage: attestation
-  image: api.devguard.org/docker.io/library/docker:28.5.2@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
+  image: docker.io/library/docker:28.5.2@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
   needs:
     - devguard:generate_tag$[[ inputs.job_suffix ]]-amd64
     - devguard:generate_tag$[[ inputs.job_suffix ]]-arm64
