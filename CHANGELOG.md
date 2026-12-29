@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.22.0] — 2026-12-29
+
+### Changed
+
+- Updates the DevGuard scanner image to `v1.22.0`
+
+## [v1.21.0] — 2026-12-29
+
+### Changed
+
+- Updates the DevGuard scanner image to `v1.21.2`
+
 ## [v1.20.1] — 2026-12-04
 
 ### Changed
