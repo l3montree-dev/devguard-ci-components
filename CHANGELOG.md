@@ -8,11 +8,11 @@ All notable changes to this project will be documented in this file.
 
 - Updates the DevGuard scanner image to `v1.22.0`
 
-## [v1.21.0] — 2026-12-29
+## [v1.21.0] - 2026-12-23
 
 ### Changed
 
-- Updates the DevGuard scanner image to `v1.21.2`
+- **GitLab `build-nix-multiarch` and `create-manifest-multi-arch` pull the `docker` image directly from Docker Hub** (`docker.io/library/docker:29.10.2`) instead of through the DevGuard dependency proxy at `api.devguard.org`, which no longer serves unauthenticated requests. The image is updated from `28.5.2` to `29.10.2` and stays pinned by digest. Runners that cannot reach `docker.io` need a registry mirror
 
 ## [v1.20.1] — 2026-12-04
 

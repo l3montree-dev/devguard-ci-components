@@ -5,7 +5,7 @@ export enum ContainerImages {
   // identical GitHub and GitLab builds
   DEVGUARD_SCANNER = "ghcr.io/l3montree-dev/devguard/scanner:main",
   GITLAB_RELEASE_CLI = "registry.gitlab.com/gitlab-org/release-cli:latest",
-  DOCKER = "api.devguard.org/docker.io/library/docker:28.5.2@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac",
+  DOCKER = "docker.io/library/docker:29.10.2@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c",
 }
 
 // for jobs which run in nix instead of docker - the same crane derivation as in ContainerImages.DEVGUARD_SCANNER, so
