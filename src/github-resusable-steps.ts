@@ -1,5 +1,6 @@
 import { ACTIONS_CHECKOUT, ACTIONS_DOWNLOAD_ARTIFACT, DOCKER_LOGIN_ACTION } from "./actions-versions";
 import { assetApiPath } from "./lib/asset-path";
+import { githubInputEquals } from "./lib/JobBuilderGitHub";
 
 export class GitHubReusableSteps {
   static SetupSubmoduleSsh = {
@@ -14,6 +15,18 @@ export class GitHubReusableSteps {
   ssh-keyscan gitlab.com github.com >> ~/.ssh/known_hosts
 fi`,
   };
+
+  static WarnMissingDevGuardToken = {
+    name: "Check DevGuard token",
+    env: {
+      DEVGUARD_TOKEN: "${{ secrets.devguard-token }}",
+    },
+    run: `[ -n "$DEVGUARD_TOKEN" ] || echo "::warning::No DevGuard token set, scan failures will not fail the pipeline."`,
+  };
+
+  static devguardContinueOnError(allowFailure: boolean | string) {
+    return `\${{ ${githubInputEquals(allowFailure, "true")} || secrets.devguard-token == '' }}` as unknown as boolean;
+  }
 
   static CheckoutCode = {
     name: "Checkout code",
