@@ -48,6 +48,7 @@ export const InfrastructureAsCodeScanningTemplateGitHub = defineJobGitHub(IaCJob
     "runs-on": "ubuntu-latest",
     steps: [
       GitHubReusableSteps.SetupSubmoduleSsh,
+      GitHubReusableSteps.WarnMissingDevGuardToken,
       {
         name: "Checkout code",
         uses: ACTIONS_CHECKOUT,
@@ -60,7 +61,7 @@ export const InfrastructureAsCodeScanningTemplateGitHub = defineJobGitHub(IaCJob
       {
         name: "DevGuard Infrastructure as Code",
         uses: "docker://" + ContainerImages.DEVGUARD_SCANNER,
-        "continue-on-error": inputValues.allow_failure as boolean,
+        "continue-on-error": GitHubReusableSteps.devguardContinueOnError(inputValues.allow_failure),
         with: {
           args: `devguard-scanner iac --assetName="${inputValues.devguard_asset_name}" --apiUrl="${inputValues.devguard_api_url}" --token="\${{ secrets.devguard-token }}" --path="${inputValues.path}" --defaultRef="${inputValues.default_ref}" --ref="${inputValues.commit_ref}" --isTag="${inputValues.is_tag}" --webUI=${inputValues.devguard_web_ui}`,
         },

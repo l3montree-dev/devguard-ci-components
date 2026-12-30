@@ -217,6 +217,10 @@ jobs:
             chmod 600 ~/.ssh/id_ed25519
             ssh-keyscan gitlab.com github.com >> ~/.ssh/known_hosts
           fi
+      - name: Check DevGuard token
+        env:
+          DEVGUARD_TOKEN: ${{ secrets.devguard-token }}
+        run: '[ -n "$DEVGUARD_TOKEN" ] || echo "::warning::No DevGuard token set, scan failures will not fail the pipeline."'
       - name: Checkout code
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -225,7 +229,7 @@ jobs:
           fetch-depth: 0
       - name: DevGuard Infrastructure as Code
         uses: docker://ghcr.io/l3montree-dev/devguard/scanner:main
-        continue-on-error: ${{ inputs.allow-failure }}
+        continue-on-error: ${{ format('{0}', inputs.allow-failure) == 'true' || secrets.devguard-token == '' }}
         with:
           args: devguard-scanner iac --assetName="${{ inputs.devguard-asset-name }}" --apiUrl="${{ inputs.devguard-api-url }}" --token="${{ secrets.devguard-token }}" --path="${{ inputs.path }}" --defaultRef="${{ inputs.default-ref }}" --ref="${{ inputs.commit-ref }}" --isTag="${{ inputs.is-tag }}" --webUI=${{ inputs.devguard-web-ui }}
     name: devguard:infrastructure-as-code
@@ -446,6 +450,10 @@ jobs:
             chmod 600 ~/.ssh/id_ed25519
             ssh-keyscan gitlab.com github.com >> ~/.ssh/known_hosts
           fi
+      - name: Check DevGuard token
+        env:
+          DEVGUARD_TOKEN: ${{ secrets.devguard-token }}
+        run: '[ -n "$DEVGUARD_TOKEN" ] || echo "::warning::No DevGuard token set, scan failures will not fail the pipeline."'
       - name: Checkout code
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -492,7 +500,7 @@ jobs:
         if: format('{0}', inputs.disable-artifact-registry-as-image-store) == 'true'
       - name: DevGuard Container-Scanning
         uses: docker://ghcr.io/l3montree-dev/devguard/scanner:main
-        continue-on-error: ${{ inputs.allow-failure }}
+        continue-on-error: ${{ format('{0}', inputs.allow-failure) == 'true' || secrets.devguard-token == '' }}
         with:
           args: devguard-scanner container-scanning --origin="${{ inputs.devguard-origin }}" --assetName="${{ inputs.devguard-asset-name }}" --apiUrl="${{ inputs.devguard-api-url }}" --token="${{ secrets.devguard-token }}" --path="${{ inputs.image-tar-path }}" --defaultRef="${{ inputs.default-ref }}" --ref="${{ inputs.commit-ref }}" --isTag="${{ inputs.is-tag }}" --artifactName="${{ env.ARTIFACT_NAME }}" --webUI="${{ inputs.devguard-web-ui }}" --failOnRisk="${{ inputs.fail-on-risk }}" --failOnCVSS="${{ inputs.fail-on-cvss }}" --ignoreExternalReferences=${{ inputs.ignore-external-references }} --ignoreUpstreamAttestations=${{ inputs.ignore-upstream-attestations }} -- ${{ inputs.extra-args }}
         env:

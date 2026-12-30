@@ -75,6 +75,7 @@ export const ContainerScanningTemplateGitHub = defineJobGitHub(ContainerScanning
     "runs-on": "ubuntu-latest",
     steps: [
       GitHubReusableSteps.SetupSubmoduleSsh,
+      GitHubReusableSteps.WarnMissingDevGuardToken,
       {
         name: "Checkout code",
         uses: ACTIONS_CHECKOUT,
@@ -138,7 +139,7 @@ docker run --rm \\
       {
         name: "DevGuard Container-Scanning",
         uses: "docker://" + ContainerImages.DEVGUARD_SCANNER,
-        "continue-on-error": inputValues.allow_failure as boolean,
+        "continue-on-error": GitHubReusableSteps.devguardContinueOnError(inputValues.allow_failure),
         with: {
           args: `devguard-scanner container-scanning --origin="${inputValues.devguard_origin}" --assetName="${inputValues.devguard_asset_name}" --apiUrl="${inputValues.devguard_api_url}" --token="\${{ secrets.devguard-token }}" --path="${inputValues.image_tar_path}" --defaultRef="${inputValues.default_ref}" --ref="${inputValues.commit_ref}" --isTag="${inputValues.is_tag}" --artifactName="\${{ env.ARTIFACT_NAME }}" --webUI="${inputValues.devguard_web_ui}" --failOnRisk="${inputValues.fail_on_risk}" --failOnCVSS="${inputValues.fail_on_cvss}" --ignoreExternalReferences=${inputValues.ignore_external_references} --ignoreUpstreamAttestations=${inputValues.ignore_upstream_attestations} -- ${inputValues.extra_args}`,
         },
